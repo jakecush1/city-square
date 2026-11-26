@@ -49,8 +49,8 @@ If a door's site isn't reachable, the street tells you instead of opening a blan
 ## Layout
 
 ```
-index.html           HUD, weather switch, door chips, the portal frame
-src/main.js          renderer, camera framing, hover/click, walking in and out, weather switch
+index.html           HUD, weather switch, door chips, the portal bar
+src/main.js          renderer, camera framing, hover/click, walking in and out (and the history behind it), weather switch
 src/street.js        the tavern and the apartment, where all four stand, lamps, poles, wires, sky light
 src/oldtown.js       the makers' shop (with its woodcarver) and the nightclub, built from the kit
 src/kit.js           loads the model kit, re-shades it, bakes a building into a few meshes

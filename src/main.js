@@ -73,7 +73,7 @@ window.addEventListener("resize", () => {
 const $ = (id) => document.getElementById(id);
 const tooltip = $("tooltip"), tooltipName = $("tooltip-name"), tooltipBlurb = $("tooltip-blurb");
 const fade = $("fade"), toast = $("toast"), hint = $("hint");
-const portal = $("portal"), frame = $("portal-frame"), portalTitle = $("portal-title"), portalOpen = $("portal-open");
+const portal = $("portal"), portalTitle = $("portal-title"), portalOpen = $("portal-open");
 const doorButtons = [...document.querySelectorAll(".door")];
 
 function tickClock() {
@@ -269,14 +269,54 @@ async function enter(id, { instant = false } = {}) {
     await leave();
     return;
   }
+  markInside(id);
   openPortal(dest);
-  if (!instant && !history.state?.portal) history.pushState({ portal: id }, "", `#${id}`);
 }
 
+// ---- history: the door gets its own entry, so the browser's Back button also leads to the street ----
+let streetKey = null; // the street's entry, remembered so we can return to it over anything stacked above
+
+function markInside(id) {
+  const state = { portal: id };
+  if (history.state?.portal) {
+    history.replaceState(state, "", `#${id}`); // already standing on a door's entry (came Forward to it): relabel it
+  } else {
+    streetKey = window.navigation?.currentEntry?.key ?? null;
+    history.pushState(state, "", `#${id}`);
+  }
+}
+
+// Closing with the button leaves the door's entry, plus any the site inside added by its own
+// navigation, stacked above the street's. Go straight back to the street's entry rather than
+// history.back(), which would only undo the top one. Browsers without the Navigation API can't jump
+// to a named entry, so there the address is simply set back to the street's.
+function returnToStreetEntry() {
+  if (!history.state?.portal) return; // the browser's own Back already brought us there
+  const streetUrl = location.pathname + location.search;
+  const nav = window.navigation;
+  if (streetKey && nav?.entries().some((e) => e.key === streetKey)) {
+    const trip = nav.traverseTo(streetKey);
+    trip.committed.catch(() => {});
+    trip.finished.catch(() => history.replaceState(null, "", streetUrl));
+  } else {
+    history.replaceState(null, "", streetUrl);
+  }
+}
+
+let frame = null;
 function openPortal(dest) {
   portalTitle.textContent = dest.name;
   portalOpen.href = dest.url;
+  // A new frame for every visit. Re-pointing one long-lived frame adds a step to the browser's
+  // history each time, and Back then rewinds the frame to a blank page instead of leaving.
+  frame?.remove();
+  frame = document.createElement("iframe");
+  frame.className = "portal-frame";
+  frame.title = `Inside ${dest.name}`;
+  frame.allow = "autoplay; fullscreen; microphone; midi; gamepad; xr-spatial-tracking; clipboard-write";
+  frame.referrerPolicy = "no-referrer-when-downgrade";
   frame.src = dest.url;
+  portal.appendChild(frame);
   portal.hidden = false;
   requestAnimationFrame(() => requestAnimationFrame(() => portal.classList.add("is-open")));
   running = false;
@@ -286,20 +326,26 @@ function openPortal(dest) {
   }, 650);
 }
 
+let leaving = false;
 async function leave() {
+  if (leaving) return; // the button and the browser's Back can both ask at once
+  leaving = true;
   running = true;
   portal.classList.remove("is-open");
   await tween(0.55, () => {});
   portal.hidden = true;
-  frame.src = "about:blank";
+  frame?.remove(); // taking the frame out of the page also stops whatever was playing inside
+  frame = null;
+  returnToStreetEntry();
   await Promise.all([fadeTo(0, 0.9), flyCamera(HOME.pos, HOME.target, 1.4)]);
   controls.enabled = true;
   busy = false;
+  leaving = false;
 }
 
+// The button closes the portal itself. It never waits on the browser's history to do it.
 $("portal-back").addEventListener("click", () => {
-  if (history.state?.portal) history.back();
-  else leave();
+  if (!portal.hidden) leave();
 });
 window.addEventListener("popstate", () => {
   if (!history.state?.portal && !portal.hidden) leave();
@@ -311,9 +357,8 @@ window.addEventListener("keydown", (e) => {
 // deep link: /#tavern, /#studio, /#artisan or /#club opens that door straight away
 const hash = location.hash.replace("#", "");
 if (DESTINATIONS[hash] && street.buildings[hash]) {
-  // put the street in the history behind the door, so "Back to the street" has somewhere to go
+  // make this entry the street's; enter() then adds the door's on top, so Back has somewhere to go
   history.replaceState(null, "", location.pathname + location.search);
-  history.pushState({ portal: hash }, "", `#${hash}`);
   enter(hash, { instant: true });
 } else {
   fadeTo(0, 1.1); // the page loads dark and the square fades up once it is built
