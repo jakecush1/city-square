@@ -302,29 +302,207 @@ export function roofTar(repeat = [1, 1], seed = 8) {
 }
 
 // --- tavern name board ----------------------------------------------------------------------------------
-export function signBoard(text) {
-  const W = 1024, H = 192;
+export function signBoard(text, { bg = "#1b3530", fg = "#d9b96c", border = "#8d7c48", sub = "", height = 192 } = {}) {
+  const W = 1024, H = height;
   const [c, ctx] = canvas(W, H);
-  ctx.fillStyle = "#1b3530";
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
   const rand = rng(2);
   speckle(ctx, W, H, 1500, rand, 0.12);
-  ctx.strokeStyle = "#8d7c48";
+  ctx.strokeStyle = border;
   ctx.lineWidth = 6;
   ctx.strokeRect(14, 14, W - 28, H - 28);
-  ctx.strokeStyle = "rgba(141,124,72,0.5)";
+  ctx.globalAlpha = 0.5;
   ctx.lineWidth = 2;
   ctx.strokeRect(26, 26, W - 52, H - 52);
-  ctx.font = "bold 104px Georgia, 'Times New Roman', serif";
+  ctx.globalAlpha = 1;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.shadowColor = "rgba(0,0,0,0.7)";
   ctx.shadowBlur = 6;
   ctx.shadowOffsetY = 3;
-  ctx.fillStyle = "#d9b96c";
-  ctx.fillText(text, W / 2, H / 2 + 6, W - 90);
+  ctx.fillStyle = fg;
+  if (sub) {
+    ctx.font = "bold 96px Georgia, 'Times New Roman', serif";
+    ctx.fillText(text, W / 2, H * 0.4, W - 110);
+    ctx.font = "italic 40px Georgia, 'Times New Roman', serif";
+    ctx.fillText(sub, W / 2, H * 0.78, W - 160);
+  } else {
+    ctx.font = "bold 104px Georgia, 'Times New Roman', serif";
+    ctx.fillText(text, W / 2, H / 2 + 6, W - 90);
+  }
   ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   grime(ctx, W, H, rand, { streaks: 10, stains: 4, moss: 0, soot: 0.2 });
+  return tex(c, { wrap: false });
+}
+
+// --- nightclub marquee: a crescent moon, stars and two lines of tube lettering ----------------------------
+export function neonMarquee(top, bottom, { topColor = "#5fe6ff", bottomColor = "#ff5fcf", moonColor = "#ffd76a" } = {}) {
+  const W = 1024, H = 512;
+  const [c, ctx] = canvas(W, H);
+  ctx.lineJoin = ctx.lineCap = "round";
+  // each tube is drawn twice: a wide soft pass in colour, then a thin hot core
+  const tube = (color, width, draw) => {
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 34;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    draw();
+    draw();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = "#fff8f0";
+    ctx.lineWidth = width * 0.34;
+    draw();
+  };
+  const crescent = (x, y, r) => {
+    ctx.beginPath();
+    ctx.arc(x, y, r, Math.PI * 0.32, Math.PI * 1.68);
+    ctx.arc(x + r * 0.62, y, r * 0.86, Math.PI * 1.36, Math.PI * 0.64, true);
+    ctx.closePath();
+    ctx.stroke();
+  };
+  const star = (x, y, r) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 - Math.PI / 2, rr = i % 2 ? r * 0.36 : r;
+      const px = x + Math.cos(a) * rr, py = y + Math.sin(a) * rr;
+      i ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  };
+  tube(moonColor, 15, () => crescent(150, 250, 112));
+  tube(moonColor, 9, () => {
+    star(262, 120, 34);
+    star(930, 86, 28);
+    star(968, 398, 22);
+    star(318, 428, 18);
+  });
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const words = (text, color, y, size) => {
+    ctx.font = `bold ${size}px 'Arial Rounded MT Bold', 'Trebuchet MS', 'Helvetica Neue', Arial, sans-serif`;
+    tube(color, 13, () => ctx.strokeText(text, 636, y, 640));
+  };
+  words(top, topColor, 176, 150);
+  words(bottom, bottomColor, 352, 168);
+  return tex(c, { wrap: false });
+}
+
+// --- leaded stained glass with a moon in the middle (nightclub windows) ------------------------------------
+export function stainedGlass({ seed = 1, w = 256, h = 400, hues = [282, 318, 190, 46, 262, 205], moon = true } = {}) {
+  const rand = rng(seed * 131 + 7);
+  const [c, ctx] = canvas(w, h);
+  ctx.fillStyle = "#0d0a12";
+  ctx.fillRect(0, 0, w, h);
+  const cw = w / 4, ch = h / 7;
+  // diamond quarries
+  for (let row = -1; row <= 15; row++) {
+    for (let col = -1; col < 6; col++) {
+      const cx = col * cw + (row % 2 ? cw / 2 : 0), cy = row * ch * 0.5;
+      const hue = hues[Math.floor(rand() * hues.length)] + (rand() - 0.5) * 16;
+      ctx.fillStyle = `hsl(${hue}, ${62 + rand() * 24}%, ${44 + rand() * 20}%)`;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - ch * 0.5);
+      ctx.lineTo(cx + cw * 0.5, cy);
+      ctx.lineTo(cx, cy + ch * 0.5);
+      ctx.lineTo(cx - cw * 0.5, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#120d18";
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+  }
+  if (moon) {
+    const mx = w / 2, my = h * 0.44, r = w * 0.3;
+    ctx.fillStyle = "#231a3a";
+    ctx.beginPath();
+    ctx.arc(mx, my, r * 1.18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#120d18";
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.fillStyle = "#ffd978";
+    ctx.beginPath();
+    ctx.arc(mx - r * 0.1, my, r * 0.86, Math.PI * 0.3, Math.PI * 1.7);
+    ctx.arc(mx + r * 0.44, my, r * 0.74, Math.PI * 1.38, Math.PI * 0.62, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = "#fff3c4";
+    for (const [dx, dy, s] of [[0.5, -0.5, 7], [0.62, 0.28, 5], [0.2, 0.62, 4]]) {
+      ctx.beginPath();
+      ctx.arc(mx + dx * r, my + dy * r, s, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // light falls off toward the edges, like a room lit from the middle
+  const g = ctx.createRadialGradient(w / 2, h * 0.5, w * 0.1, w / 2, h * 0.5, h * 0.75);
+  g.addColorStop(0, "rgba(255,255,255,0.16)");
+  g.addColorStop(1, "rgba(10,0,30,0.42)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+  return tex(c, { wrap: false });
+}
+
+// --- striped cloth (the market awning) ---------------------------------------------------------------------
+export function stripes(a = "#8a3b2c", b = "#cdbf9f", repeat = [1, 1], seed = 6) {
+  const W = 256, H = 256, n = 8;
+  const [c, ctx] = canvas(W, H);
+  for (let i = 0; i < n; i++) {
+    ctx.fillStyle = i % 2 ? b : a;
+    ctx.fillRect((i * W) / n, 0, W / n, H);
+  }
+  const rand = rng(seed);
+  speckle(ctx, W, H, 2500, rand, 0.08);
+  grime(ctx, W, H, rand, { streaks: 10, stains: 5, moss: 0, soot: 0.2 });
+  return tex(c, { repeat });
+}
+
+// --- a quaver, drawn rather than typed so it looks the same on every machine ---------------------------------
+export function noteSprite(double = false) {
+  const [c, ctx] = canvas(128, 128);
+  ctx.shadowColor = "rgba(255,255,255,0.9)";
+  ctx.shadowBlur = 10;
+  ctx.fillStyle = ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 7;
+  ctx.lineCap = "round";
+  const head = (x, y) => {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-0.42);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 15, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  if (double) {
+    head(38, 96);
+    head(88, 84);
+    ctx.beginPath();
+    ctx.moveTo(51, 94);
+    ctx.lineTo(51, 34);
+    ctx.lineTo(101, 22);
+    ctx.lineTo(101, 82);
+    ctx.stroke();
+    ctx.lineWidth = 13;
+    ctx.beginPath();
+    ctx.moveTo(51, 40);
+    ctx.lineTo(101, 28);
+    ctx.stroke();
+  } else {
+    head(52, 96);
+    ctx.beginPath();
+    ctx.moveTo(65, 94);
+    ctx.lineTo(65, 26);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(65, 26);
+    ctx.quadraticCurveTo(100, 40, 88, 72);
+    ctx.stroke();
+  }
   return tex(c, { wrap: false });
 }
 
@@ -454,6 +632,43 @@ export function windowPane({ kind = "dim", cols = 2, rows = 2, w = 256, h = 256,
     ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.fillRect(w * 0.1, h * 0.2, w * 0.3, h);
+  } else if (kind === "workshop") {
+    // shelves of handmade things: pots, bowls, candles, a few tools hung from the top rail
+    const shelves = 3;
+    for (let s = 0; s < shelves; s++) {
+      const y = h * (0.36 + s * 0.27);
+      ctx.fillStyle = "#4a2f19";
+      ctx.fillRect(0, y, w, Math.max(4, h * 0.022));
+      for (let x = w * 0.07; x < w * 0.93; ) {
+        const bw = w * (0.07 + rand() * 0.07), bh = h * (0.07 + rand() * 0.1);
+        const pick = rand();
+        ctx.fillStyle = `hsl(${pick < 0.5 ? 14 + rand() * 22 : pick < 0.8 ? 150 + rand() * 50 : 38 + rand() * 10}, ${28 + rand() * 30}%, ${24 + rand() * 24}%)`;
+        ctx.beginPath();
+        if (pick < 0.45) ctx.ellipse(x + bw / 2, y - bh * 0.5, bw / 2, bh * 0.5, 0, 0, Math.PI * 2);
+        else if (pick < 0.7) ctx.ellipse(x + bw / 2, y, bw / 2, bh * 0.55, 0, Math.PI, Math.PI * 2);
+        else ctx.roundRect(x + bw * 0.2, y - bh, bw * 0.6, bh, 3);
+        ctx.fill();
+        x += bw + w * (0.015 + rand() * 0.03);
+      }
+    }
+    ctx.strokeStyle = "rgba(40,22,10,0.85)";
+    ctx.lineWidth = Math.max(2, w / 90);
+    for (let i = 0; i < 5; i++) {
+      const x = w * (0.12 + i * 0.19 + rand() * 0.04);
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h * (0.08 + rand() * 0.08));
+      ctx.stroke();
+    }
+  } else if (kind === "glow") {
+    // a plain candlelit room behind small panes: brighter low down, a curtain to one side
+    const cg = ctx.createRadialGradient(w * 0.55, h * 0.72, 4, w * 0.55, h * 0.72, h * 0.8);
+    cg.addColorStop(0, "rgba(255,226,150,0.85)");
+    cg.addColorStop(1, "rgba(255,226,150,0)");
+    ctx.fillStyle = cg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = "rgba(70,28,12,0.4)";
+    ctx.fillRect(rand() > 0.5 ? 0 : w * 0.74, 0, w * 0.26, h);
   }
 
   const sheen = ctx.createLinearGradient(0, 0, w, h);
@@ -497,6 +712,43 @@ export function skyGradient(top = "#0a0e16", bottom = "#2a323f") {
     ctx.arc(0, 0, rx, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+  return tex(c, { wrap: false });
+}
+
+// A clear afternoon: deep blue overhead, pale at the horizon, flat-bottomed clouds in between.
+// Only a band of the sheet is ever in view: from about a quarter of the way down to the horizon at 0.8.
+export function daySky(top = "#2c6cb6", bottom = "#c9dcea") {
+  const W = 1024, H = 512;
+  const [c, ctx] = canvas(W, H);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, top);
+  g.addColorStop(0.42, "#5f9bd6");
+  g.addColorStop(0.7, "#a9cbe6");
+  g.addColorStop(0.8, bottom);
+  g.addColorStop(1, bottom);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  const rand = rng(53);
+  const puff = (px, py, rx, squash, rgb, alpha) => {
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(1, squash);
+    const cg = ctx.createRadialGradient(0, 0, 0, 0, 0, rx); // made after the transform, so it squashes with the puff
+    cg.addColorStop(0, `rgba(${rgb},${alpha})`);
+    cg.addColorStop(0.62, `rgba(${rgb},${alpha * 0.9})`);
+    cg.addColorStop(1, `rgba(${rgb},0)`);
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  for (let i = 0; i < 13; i++) {
+    const x = ((i + rand() * 0.8) / 13) * W, y = H * (0.2 + rand() * 0.42);
+    const s = (0.5 + rand() * 0.8) * (1.2 - (y / H) * 0.95); // lower on the sheet is nearer the horizon, so further off and smaller
+    puff(x, y + 9 * s, 120 * s, 0.2, "120,146,176", 0.5); // shaded underside
+    for (let k = 0; k < 10; k++) puff(x + (rand() - 0.5) * 210 * s, y - rand() * 30 * s, (34 + rand() * 44) * s, 0.62, "255,255,255", 0.85);
   }
   return tex(c, { wrap: false });
 }

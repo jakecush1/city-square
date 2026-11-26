@@ -1,11 +1,15 @@
-// The square: The Garrison Tavern on the left, the music apartment on the right, each free-standing
-// on its own pavement island, angled toward each other and the viewer. A cobbled street runs
-// between them into the fog and another runs along their fronts.
+// The square: four free-standing buildings, each on its own pavement island and each turned toward
+// the middle and the viewer. The Garrison Tavern and the music apartment stand at the front, left
+// and right. Behind them, across the cobbles, are the makers' shop and the nightclub, with a lane
+// running between those two into the fog.
 import * as THREE from "three";
 import * as T from "./textures.js";
 import { streetLamp, utilityPole, wireRun, makeRain, makeSteam, scooter, crate, drain, bollard, MAT, toon, glow, smear } from "./props.js";
+import { buildArtisan, buildNightclub } from "./oldtown.js";
+import { WEATHERS, sky, night, lerp, nightOnly, dayOnly, dayValue, dayColor, litPane, applySky } from "./weather.js";
 
 export const FOG = 0x313d47;
+const FOG_DAY = 0xc9dcea;
 
 const frameMat = toon({ color: 0x17130f });
 const slabMat = toon({ map: T.pavement([3.5, 4.5]) });
@@ -41,9 +45,8 @@ function litWindow(parent, { w, h, kind = "dim", cols = 2, rows = 2, pos, rotY =
     map = T.windowPane({ kind, cols, rows, w: 256, h: Math.round((256 * h) / w), seed });
     windowCache.set(key, map);
   }
-  const base = intensity ?? (kind === "dim" ? 0.55 : 1.0);
-  const mat = new THREE.MeshBasicMaterial({ map, color: new THREE.Color().setScalar(base) });
-  mat.userData.base = base;
+  // by day a lit room drops back behind its glass and a dark one picks up the sky
+  const mat = litPane(new THREE.MeshBasicMaterial({ map }), intensity ?? (kind === "dim" ? 0.55 : 1.0), kind === "dim" ? 1.9 : 0.55);
   const g = new THREE.Group();
   const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.3, h + 0.3, 0.14), frameMat);
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
@@ -74,8 +77,9 @@ function bracketLamp(parent, x, y, z, dir = 1) {
   const shade = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.22, 12, 1, true), toon({ color: 0x1c2226, side: THREE.DoubleSide }));
   shade.position.set(x + dir * 0.55, y + 0.15, z);
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd9a8 }));
+  dayColor(bulb.material.color, 0xa9a595);
   bulb.position.set(x + dir * 0.55, y + 0.06, z);
-  const l = new THREE.PointLight(0xffc37a, 4, 0, 2);
+  const l = nightOnly(new THREE.PointLight(0xffc37a, 4, 0, 2), "intensity");
   l.position.set(x + dir * 0.6, y, z);
   const h = glow(0xffc37a, 1.6, 0.4);
   h.position.set(x + dir * 0.55, y + 0.05, z);
@@ -129,7 +133,7 @@ function buildTavern() {
     windows.push(litWindow(g, { w: 1.7, h: 2.3, kind: "stair", cols: 2, rows: 3, pos: [5.0, 7.3, z], rotY: Math.PI / 2, intensity: 0.9, seed, halo: 0.14 }));
     g.add(box(0.4, 0.14, 2.1, stone, 5.1, 6.05, z));
   }
-  const spill = new THREE.PointLight(0xffa64a, 9, 0, 2);
+  const spill = nightOnly(new THREE.PointLight(0xffa64a, 9, 0, 2), "intensity");
   spill.position.set(6.8, 2.2, -1.2);
   g.add(spill);
 
@@ -292,7 +296,16 @@ function buildApartment() {
 // ---- the square --------------------------------------------------------------------------------------
 const DOOR_STANDOFF = 2.4; // how far in front of a door the camera ends up
 
-export function buildStreet(scene, { viewer = new THREE.Vector3(0, 5, 27) } = {}) {
+// where each building stands: [x, z, turn]. The front pair face each other across the square,
+// the back pair face the viewer, and all four are turned a little toward the middle.
+const PLOTS = {
+  tavern: [-20.5, 1.5, -0.5],
+  studio: [20.5, 0.5, 0.5],
+  artisan: [-9.9, -14.0, 0.2],
+  club: [10.3, -14.5, -0.2],
+};
+
+export function buildStreet(scene, { viewer = new THREE.Vector3(0, 5, 27), kit } = {}) {
   const animated = [];
   const lamps = [];
   const buildings = {};
@@ -304,6 +317,9 @@ export function buildStreet(scene, { viewer = new THREE.Vector3(0, 5, 27) } = {}
 
   scene.fog = new THREE.FogExp2(FOG, 0.0105);
   scene.background = new THREE.Color(FOG);
+  dayColor(scene.fog.color, FOG_DAY);
+  dayColor(scene.background, FOG_DAY);
+  dayValue(scene.fog, "density", 0.0046);
 
   // ground: cobbles everywhere, pavement where people walk
   const cob = T.cobblestone([64, 80]);
@@ -312,11 +328,11 @@ export function buildStreet(scene, { viewer = new THREE.Vector3(0, 5, 27) } = {}
   ground.position.set(0, 0, -40);
   ground.receiveShadow = true;
   add(ground);
-  add(drain(1.6, -4));
-  add(drain(-2.4, 12.8));
+  add(drain(1.2, 2));
+  add(drain(-3.4, 15.5));
 
-  // the two buildings, turned toward each other and toward the viewer
-  const place = (b, x, z, rotY) => {
+  const place = (id, b) => {
+    const [x, z, rotY] = PLOTS[id];
     b.group.position.set(x, 0, z);
     b.group.rotation.y = rotY;
     b.group.updateMatrixWorld(true);
@@ -330,19 +346,21 @@ export function buildStreet(scene, { viewer = new THREE.Vector3(0, 5, 27) } = {}
     }
     lamps.push(...b.lamps);
     add(b.group);
+    buildings[id] = b;
+    return b;
   };
-  const tavern = buildTavern();
-  place(tavern, -13.5, -1.0, -0.35);
-  buildings.tavern = tavern;
-  const studio = buildApartment();
-  place(studio, 13.5, -2.0, 0.35);
-  buildings.studio = studio;
+  const tavern = place("tavern", buildTavern());
+  const studio = place("studio", buildApartment());
+  // the old-town pair need the model kit; without it the square opens with just the front two
+  const artisan = kit && place("artisan", buildArtisan(kit));
+  const club = kit && place("club", buildNightclub(kit));
 
-  // the far end of the street and a skyline behind it, all soft in the fog
+  // the far end of the lane and a skyline behind it, all soft in the fog
   {
     const rand = T.rng(42);
     const far = toon({ color: 0x1b2229 });
     const mid = toon({ map: T.concrete([2, 2], 21, [200, 6, 28]) });
+    dayColor(far.color, 0x56646f);
     const bg = new THREE.Group();
     for (let i = 0; i < 34; i++) {
       const w = 8 + rand() * 16, h = 10 + rand() * 30, x = -125 + i * 7.5 + rand() * 5;
@@ -352,63 +370,101 @@ export function buildStreet(scene, { viewer = new THREE.Vector3(0, 5, 27) } = {}
       if (o.isMesh) o.castShadow = false;
     });
     add(bg);
-    const backdrop = new THREE.Mesh(new THREE.PlaneGeometry(900, 360), new THREE.MeshBasicMaterial({ map: T.skyGradient("#1c2634", "#" + FOG.toString(16).padStart(6, "0")), fog: false }));
-    backdrop.position.set(0, 110, -250);
-    backdrop.raycast = () => {};
-    add(backdrop);
+    const sheet = (map, height, y, z) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(900, height), new THREE.MeshBasicMaterial({ map, fog: false }));
+      m.position.set(0, y, z);
+      m.raycast = () => {};
+      return add(m);
+    };
+    sheet(T.skyGradient("#1c2634", "#" + FOG.toString(16).padStart(6, "0")), 360, 110, -250);
+    const day = sheet(T.daySky("#2c6cb6", "#" + FOG_DAY.toString(16).padStart(6, "0")), 230, 75, -249.5);
+    day.material.transparent = true;
+    dayOnly(day.material);
   }
 
-  // lamps, poles, wires
-  for (const [x, z] of [[-6.8, -16], [6.8, -30], [-6.8, -44], [6.8, -58]]) lamps.push(add(streetLamp(x, z)));
-  const poles = [add(utilityPole(-9.2, -14, { transformer: true })), add(utilityPole(9.2, -31)), add(utilityPole(-9.2, -48)), add(utilityPole(9.2, -65, { crossbars: 1 }))];
-  for (const level of [0, 1]) add(wireRun(poles.filter((p) => p.userData.tops[level]).map((p) => p.userData.tops[level]), { strands: 3, sag: 1.1 }));
-  const tavernRoof = tavern.group.localToWorld(new THREE.Vector3(5, 10.6, -6));
-  const studioRoof = studio.group.localToWorld(new THREE.Vector3(-5, 12.9, -7));
-  add(wireRun([tavernRoof, poles[0].userData.tops[0]], { strands: 2, sag: 0.5 }));
-  add(wireRun([poles[0].userData.tops[1], studioRoof], { strands: 2, sag: 1.0 }));
-  add(wireRun([poles[0].userData.tops[0], studio.group.localToWorld(new THREE.Vector3(-5.9, 11.2, 5.0))], { strands: 1, sag: 0.9 }));
+  // lamps down the lane, poles and wires overhead
+  // The poles stand behind the back pair so the wires cross the sky over their roofs, not their faces.
+  for (const [x, z] of [[-1.5, -10.4], [1.8, -10.8], [-4.4, -30], [4.6, -44], [-4.4, -58]]) lamps.push(add(streetLamp(x, z)));
+  const poles = [add(utilityPole(-19.5, -24, { transformer: true })), add(utilityPole(20, -25)), add(utilityPole(-5.4, -36)), add(utilityPole(5.6, -50, { crossbars: 1 })), add(utilityPole(-5.4, -64, { crossbars: 1 }))];
+  const top = (p, level) => p.userData.tops[level] ?? p.userData.tops[0];
+  add(wireRun([top(poles[0], 0), top(poles[1], 0)], { strands: 3, sag: 1.6 }));
+  add(wireRun([top(poles[0], 1), top(poles[2], 1), top(poles[3], 0), top(poles[4], 0)], { strands: 2, sag: 1.2 }));
+  add(wireRun([top(poles[1], 1), top(poles[2], 0)], { strands: 2, sag: 1.6 }));
+  add(wireRun([tavern.group.localToWorld(new THREE.Vector3(-5, 10.6, -6)), top(poles[0], 0)], { strands: 2, sag: 0.7 }));
+  add(wireRun([top(poles[1], 1), studio.group.localToWorld(new THREE.Vector3(5, 12.9, -7))], { strands: 2, sag: 0.8 }));
+  if (artisan && club) add(wireRun([top(poles[0], 1), club.group.localToWorld(new THREE.Vector3(5.6, 8.4, -5.4))], { strands: 1, sag: 2.4 }));
   for (const l of lamps.slice(2)) add(smear(l.position.x, l.position.z, 0xffb060, { width: 2.0, length: 10, opacity: 0.48, angle: Math.atan2(viewer.x - l.position.x, viewer.z - l.position.z) }));
 
   // weather
   add(makeRain());
-  add(makeSteam(1.6, 0.05, -4));
-  add(makeSteam(-2.4, 0.05, 12.8, { count: 3, rise: 1.8 }));
+  add(makeSteam(1.2, 0.05, 2));
+  add(makeSteam(-3.4, 0.05, 15.5, { count: 3, rise: 1.8 }));
 
-  // sky light: flat and cool, stepped by the toon ramp
-  add(new THREE.HemisphereLight(0x55708a, 0x1c2126, 2.2));
+  // sky light: flat and cool at night, warm and high by day, stepped by the toon ramp either way
+  const hemi = new THREE.HemisphereLight(0x55708a, 0x1c2126, 2.2);
+  dayColor(hemi.color, 0xa9c8ff);
+  dayColor(hemi.groundColor, 0x9a8c74);
+  dayValue(hemi, "intensity", 1.9);
+  add(hemi);
   const moon = new THREE.DirectionalLight(0x8ea3c8, 1.7);
-  moon.position.set(-26, 42, 22);
+  dayColor(moon.color, 0xffe6bd);
+  dayValue(moon, "intensity", 5.2);
+  const moonAt = new THREE.Vector3(-26, 42, 22), sunAt = new THREE.Vector3(-22, 40, 30);
+  moon.position.copy(moonAt);
   moon.target.position.set(0, 0, -8);
   moon.castShadow = true;
   moon.shadow.mapSize.set(2048, 2048);
-  moon.shadow.camera.left = -36;
-  moon.shadow.camera.right = 36;
-  moon.shadow.camera.top = 40;
-  moon.shadow.camera.bottom = -40;
+  moon.shadow.camera.left = -40;
+  moon.shadow.camera.right = 40;
+  moon.shadow.camera.top = 44;
+  moon.shadow.camera.bottom = -44;
   moon.shadow.camera.near = 1;
-  moon.shadow.camera.far = 140;
+  moon.shadow.camera.far = 150;
   moon.shadow.bias = -0.0006;
   moon.shadow.normalBias = 0.04;
   add(moon);
   add(moon.target);
+
+  // ---- weather: ease sky.day toward the chosen weather and refresh everything that registered ----
+  let goal = sky.day;
+  const weather = { name: "rain", exposure: 1.05 };
+  function refresh() {
+    applySky();
+    moon.position.lerpVectors(moonAt, sunAt, sky.day);
+    weather.exposure = lerp(1.05, 0.98, sky.day);
+  }
+  function setWeather(name, { instant = false } = {}) {
+    if (!WEATHERS[name]) return;
+    weather.name = name;
+    goal = WEATHERS[name].day;
+    if (instant) sky.day = goal;
+    refresh();
+  }
 
   function neonFlicker(t) {
     if (Math.sin(t * 1.3) > 0.985) return 0.35 + 0.3 * Math.abs(Math.sin(t * 90));
     return 0.93 + 0.07 * Math.sin(t * 41) * Math.sin(t * 9.3);
   }
   function update(dt, t) {
+    if (sky.day !== goal) {
+      sky.day += (goal - sky.day) * Math.min(1, dt * 2.2);
+      if (Math.abs(goal - sky.day) < 0.002) sky.day = goal;
+      refresh();
+    }
+    const dark = night();
     for (const o of animated) o.userData.update(dt, t);
     const f = neonFlicker(t);
     const n = studio.neon;
-    n.light.intensity = n.baseLight * f;
-    n.halo.opacity = n.baseHalo * f;
-    n.mat.color.setScalar(0.7 + 0.3 * f);
+    n.light.intensity = n.baseLight * f * dark;
+    n.halo.opacity = n.baseHalo * f * dark;
+    n.mat.color.setScalar((0.7 + 0.3 * f) * lerp(1, 0.45, sky.day));
     lamps.forEach((l, i) => {
       const k = 0.97 + 0.03 * Math.sin(t * 13 + i) * Math.sin(t * 5.7 + i * 2);
-      l.userData.light.intensity = l.userData.baseIntensity * k;
-      l.userData.halo.opacity = 0.55 * k;
+      l.userData.light.intensity = l.userData.baseIntensity * k * dark;
+      l.userData.halo.opacity = 0.55 * k * dark;
     });
   }
 
-  return { buildings, update };
+  refresh();
+  return { buildings, update, setWeather, weather };
 }

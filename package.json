@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "A rainy-night Three.js street. Pick a door: the tavern opens Gilded Minstrels, the apartment opens the Bedroom Studio.",
+  "description": "An old-town square in Three.js with four doors: the tavern opens Gilded Minstrels, the apartment opens the Bedroom Studio, the makers' shop opens Made North and the nightclub opens Dancing Thunes. Night rain or day sun.",
   "scripts": {
     "dev": "vite --port 5170 --strictPort",
     "build": "vite build",

@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { buildStreet } from "./street.js";
 import { createInk } from "./ink.js";
+import { loadKit } from "./kit.js";
+import { WEATHERS } from "./weather.js";
 import { DESTINATIONS } from "./destinations.js";
 import "./style.css";
 
@@ -18,32 +20,53 @@ stage.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 500);
-const HOME = { pos: new THREE.Vector3(0.3, 5.8, 34), target: new THREE.Vector3(0.1, 4.4, -6) };
-camera.position.copy(HOME.pos);
+const HOME = { pos: new THREE.Vector3(0.3, 5.8, 36), target: new THREE.Vector3(0.1, 4.6, -6) };
 
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.copy(HOME.target);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.enablePan = false;
 controls.rotateSpeed = 0.35;
 controls.zoomSpeed = 0.6;
-controls.minDistance = 34;
-controls.maxDistance = 48;
 controls.minPolarAngle = Math.PI * 0.40;
 controls.maxPolarAngle = Math.PI * 0.52;
 controls.minAzimuthAngle = -0.5;
 controls.maxAzimuthAngle = 0.5;
-controls.update();
 
-const street = buildStreet(scene, { viewer: HOME.pos });
+// The square is about 60 units across. Stand far enough back that all four buildings fit the
+// window's shape: a narrow window steps back (and on a phone widens the lens) rather than cropping.
+const SQUARE_HALF_WIDTH = 30.5;
+function frameHome() {
+  const aspect = window.innerWidth / window.innerHeight;
+  camera.aspect = aspect;
+  camera.fov = aspect < 1 ? 62 : 52;
+  camera.updateProjectionMatrix();
+  const need = SQUARE_HALF_WIDTH / (Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * aspect);
+  const z = THREE.MathUtils.clamp(need + 4.5, 38, 68); // the front pair's near corners stand about 4.5 in front of the square's middle
+  HOME.pos.set(0.3, 5.8 + (z - 38) * 0.07, z);
+  const reach = HOME.pos.distanceTo(HOME.target);
+  controls.minDistance = reach - 6;
+  controls.maxDistance = reach + 8;
+}
+function goHome() {
+  camera.position.copy(HOME.pos);
+  controls.target.copy(HOME.target);
+  controls.update();
+}
+frameHome();
+goHome();
+
+// the two old-town buildings are built from a model kit; if it can't be fetched the square still opens without them
+const kit = await loadKit().catch((err) => (console.error(err), null));
+document.getElementById("loading").remove();
+const street = buildStreet(scene, { viewer: HOME.pos, kit });
 const ink = createInk(renderer, scene, camera, { ink: 1.0, grain: 0.18 });
 
 window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
   ink.setSize();
+  frameHome();
+  if (!busy) goHome();
 });
 
 // ---- HUD ---------------------------------------------------------------------------
@@ -111,7 +134,7 @@ const raycaster = new THREE.Raycaster();
 raycaster.params.Line.threshold = 0;
 const pointer = new THREE.Vector2();
 const pickTargets = Object.values(street.buildings).map((b) => b.group);
-const glow = { tavern: 0, studio: 0 };
+const glow = Object.fromEntries(Object.keys(street.buildings).map((id) => [id, 0]));
 let hovered = null;
 let busy = false;
 
@@ -143,7 +166,7 @@ function updateGlow(dt) {
     const goal = hovered === id && !busy ? 1 : 0;
     glow[id] += (goal - glow[id]) * Math.min(1, dt * 9);
     const b = street.buildings[id];
-    for (const m of b.windows) m.color.setScalar(m.userData.base * (1 + 0.6 * glow[id]));
+    for (const m of b.windows) m.color.setScalar(m.userData.level * (m.userData.beat ?? 1) * (1 + 0.6 * glow[id]));
     b.outline.material.opacity = 0.8 * glow[id];
   }
 }
@@ -170,9 +193,36 @@ canvas.addEventListener("pointerup", (e) => {
   if (id) enter(id);
 });
 for (const b of doorButtons) {
+  if (!street.buildings[b.dataset.dest]) {
+    b.hidden = true;
+    continue;
+  }
   b.addEventListener("pointerenter", () => !busy && setHover(b.dataset.dest));
   b.addEventListener("pointerleave", () => setHover(null));
   b.addEventListener("click", () => enter(b.dataset.dest));
+}
+
+// ---- weather ----------------------------------------------------------------------------------
+const weatherButtons = [...document.querySelectorAll("[data-weather]")];
+function setWeather(name, opts) {
+  if (!WEATHERS[name]) return;
+  street.setWeather(name, opts);
+  document.body.classList.toggle("is-day", WEATHERS[name].day > 0.5);
+  $("weather-label").textContent = WEATHERS[name].label;
+  for (const b of weatherButtons) b.setAttribute("aria-pressed", String(b.dataset.weather === name));
+  try {
+    localStorage.setItem("city-square:weather", name);
+  } catch {}
+}
+for (const b of weatherButtons) b.addEventListener("click", () => setWeather(b.dataset.weather));
+{
+  // ?weather=sun wins, then whatever was picked last time, then the rain the square was painted in
+  let saved = null;
+  try {
+    saved = localStorage.getItem("city-square:weather");
+  } catch {}
+  const asked = new URLSearchParams(location.search).get("weather");
+  setWeather(WEATHERS[asked] ? asked : WEATHERS[saved] ? saved : "rain", { instant: true });
 }
 
 // ---- going inside ----------------------------------------------------------------------------
@@ -193,6 +243,7 @@ async function enter(id, { instant = false } = {}) {
   if (busy) return;
   const dest = DESTINATIONS[id];
   const b = street.buildings[id];
+  if (!dest || !b) return;
   busy = true;
   setHover(null);
   controls.enabled = false;
@@ -257,12 +308,18 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !portal.hidden) $("portal-back").click();
 });
 
-// deep link: /#tavern or /#studio opens that door straight away
+// deep link: /#tavern, /#studio, /#artisan or /#club opens that door straight away
 const hash = location.hash.replace("#", "");
-if (DESTINATIONS[hash]) {
-  history.replaceState({ portal: hash }, "", `#${hash}`);
+if (DESTINATIONS[hash] && street.buildings[hash]) {
+  // put the street in the history behind the door, so "Back to the street" has somewhere to go
+  history.replaceState(null, "", location.pathname + location.search);
+  history.pushState({ portal: hash }, "", `#${hash}`);
   enter(hash, { instant: true });
+} else {
+  fadeTo(0, 1.1); // the page loads dark and the square fades up once it is built
 }
+if (!kit) showToast("The old-town buildings couldn't be loaded, so only the tavern and the apartment are open. Reload to try again.");
+if (import.meta.env.DEV) window.__square = { THREE, renderer, scene, camera, controls, street, HOME, setWeather };
 
 // ---- loop -------------------------------------------------------------------------------------
 let running = true;
@@ -275,6 +332,7 @@ function loop() {
   const dt = Math.min(raw, 0.05); // simulation step: rain, flicker
   const t = clock.elapsedTime;
   street.update(dt, t);
+  renderer.toneMappingExposure = street.weather.exposure;
   updateTweens(Math.min(raw, 0.5)); // camera walks and fades follow wall-clock time
   updateGlow(dt);
   // OrbitControls.update() ignores `enabled` and would drag the camera back onto its 34-unit orbit

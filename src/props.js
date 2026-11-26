@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { softSprite, rng, planks, toonGradient, smearGradient } from "./textures.js";
 import { FX_LAYER } from "./ink.js";
+import { sky, nightOnly, dayColor, lerp } from "./weather.js";
 
 export const RAMP = toonGradient();
 export const toon = (opts) => new THREE.MeshToonMaterial({ gradientMap: RAMP, ...opts });
@@ -14,17 +15,19 @@ export const MAT = {
   wire: new THREE.LineBasicMaterial({ color: 0x0a0d10 }),
 };
 
-const fx = (o) => {
+export const fx = (o) => {
   o.layers.set(FX_LAYER);
   o.raycast = () => {};
   return o;
 };
 let crateTex, smearTex, haloTex;
 
+// A soft additive halo. Halos belong to the night: they fade out when the sun comes up.
 export function glow(color, size, opacity = 0.5) {
   haloTex ??= softSprite("rgba(255,255,255,0.8)");
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: haloTex, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }));
   s.scale.set(size, size, 1);
+  nightOnly(s.material);
   return fx(s);
 }
 
@@ -33,7 +36,7 @@ export function smear(x, z, color, { width = 1.6, length = 7, opacity = 0.35, y 
   smearTex ??= smearGradient();
   const m = new THREE.Mesh(
     new THREE.PlaneGeometry(width, length),
-    new THREE.MeshBasicMaterial({ map: smearTex, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending })
+    nightOnly(new THREE.MeshBasicMaterial({ map: smearTex, color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending }))
   );
   m.rotation.x = -Math.PI / 2; // plane's +y (the bright end) now points to -z, i.e. sits at the pivot
   m.position.set(0, 0, length / 2);
@@ -55,6 +58,7 @@ export function streetLamp(x, z, { height = 4.6, color = 0xffb766, intensity = 3
   const cage = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.72, 0.52), toon({ color: 0x14181c, transparent: true, opacity: 0.45 }));
   cage.position.y = height + 0.95;
   const glass = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.52, 0.36), new THREE.MeshBasicMaterial({ color: 0xffcf86 }));
+  dayColor(glass.material.color, 0x9aa19c);
   glass.position.y = height + 0.95;
   const cap = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.36, 4), MAT.metal);
   cap.rotation.y = Math.PI / 4;
@@ -137,10 +141,12 @@ export function makeRain({ count = 1800, x = [-30, 30], y = [0, 24], z = [-60, 2
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0xb9c6d4, transparent: true, opacity: 0.2, depthWrite: false }));
+  const lines = new THREE.LineSegments(geo, nightOnly(new THREE.LineBasicMaterial({ color: 0xb9c6d4, transparent: true, opacity: 0.2, depthWrite: false })));
   lines.frustumCulled = false;
   const wind = 0.9;
   lines.userData.update = (dt) => {
+    lines.visible = sky.day < 0.995; // it stops raining when the sun is out
+    if (!lines.visible) return;
     const a = geo.attributes.position.array;
     for (let i = 0; i < count; i++) {
       const o = i * 6;
@@ -178,7 +184,7 @@ export function makeSteam(x, y, z, { count = 5, rise = 2.6, speed = 0.22 } = {})
       p.s.position.set(p.dx + Math.sin(t * 0.7 + p.phase * 6) * 0.25 * life, life * rise, 0);
       const k = 0.5 + life * 1.7;
       p.s.scale.set(k, k, 1);
-      p.s.material.opacity = Math.sin(life * Math.PI) * 0.17 * (1 - life * 0.5);
+      p.s.material.opacity = Math.sin(life * Math.PI) * 0.17 * (1 - life * 0.5) * lerp(1, 0.3, sky.day);
     }
   };
   return g;
